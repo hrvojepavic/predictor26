@@ -23,19 +23,20 @@ export function queueRoundOpenings(db: AppDatabase, competitionId: number, befor
     const inserted = db.prepare(`INSERT OR IGNORE INTO notification_round_openings
       (competition_id, prediction_round, deadline_at) VALUES (?, ?, ?)`).run(competitionId, round, deadline);
     if (!inserted.changes) continue;
-    db.prepare(`INSERT INTO notification_round_opening_attempts (opening_id, user_id, subscription_id)
-      SELECT ?, p.user_id, s.id FROM competition_notification_preferences p
+    db.prepare(`INSERT INTO notification_round_opening_attempts (opening_id, user_id, subscription_id, recipient_session_id)
+      SELECT ?, p.user_id, s.id, s.recipient_session_id FROM competition_notification_preferences p
       JOIN competitions c ON c.id = p.competition_id
       JOIN competition_users cu ON cu.competition_id = p.competition_id AND cu.user_id = p.user_id
       JOIN competition_notification_browsers b ON b.competition_id = p.competition_id AND b.user_id = p.user_id
       JOIN notification_subscriptions s ON s.id = b.subscription_id AND s.user_id = p.user_id
       WHERE p.competition_id = ? AND p.enabled = 1 AND p.round_opened = 1 AND cu.is_verified = 1
-        AND c.notification_reminders_enabled = 1 AND c.is_finished = 0 AND c.is_archived = 0 AND s.is_enabled = 1`)
+        AND c.notification_reminders_enabled = 1 AND c.is_finished = 0 AND c.is_archived = 0 AND s.is_enabled = 1 AND s.recipient_session_id IS NOT NULL`)
       .run(inserted.lastInsertRowid, competitionId);
   }
 }
 
 export interface RoundOpeningAttempt {
+  recipient_session_id: string | null;
   opening_id: number; user_id: number; subscription_id: number;
   competition_id: number; prediction_round: string; deadline_at: string;
   slug: string; name: string; endpoint: string; subscription_json: string;
@@ -44,7 +45,7 @@ export interface RoundOpeningAttempt {
 export function listPendingRoundOpenings(competitionId?: number): RoundOpeningAttempt[] {
   const db = openDatabase();
   try {
-    return db.prepare(`SELECT a.opening_id, a.user_id, a.subscription_id,
+    return db.prepare(`SELECT a.opening_id, a.user_id, a.subscription_id, a.recipient_session_id,
       o.competition_id, o.prediction_round, o.deadline_at, c.slug, c.name, s.endpoint, s.subscription_json
       FROM notification_round_opening_attempts a
       JOIN notification_round_openings o ON o.id = a.opening_id

@@ -6,9 +6,10 @@ import { config } from '../../config/index.js';
 import { getAppMetadataValue, setAppMetadataValue } from '../../database/queries/app-metadata.queries.js';
 import { getSuperAdminUser } from '../../database/queries/users.queries.js';
 import { verifyPassword } from '../../shared/utils/password.js';
-import { AdminNotificationSettingsResponse, NotificationConfigResponse, NotificationPreferences, NotificationPreferencesResponse, SavePushSubscriptionRequest, SendTestNotificationResponse, UpdateNotificationSettingsRequest } from './notifications.interfaces.js';
+import { AdminNotificationSettingsResponse, NotificationConfigResponse, NotificationPreferences, NotificationPreferencesResponse, NotificationRecipientRequest, SavePushSubscriptionRequest, SendTestNotificationResponse, UpdateNotificationSettingsRequest } from './notifications.interfaces.js';
 import {
   findNotificationPreferences,
+  detachNotificationRecipient,
   listPendingRoundOpenings,
   claimRoundOpening,
   finishRoundOpening,
@@ -35,6 +36,22 @@ import {
 
 webPush.setVapidDetails(config.vapidSubject, config.vapidPublicKey, config.vapidPrivateKey);
 
+function parseRecipientRequest(input: unknown): NotificationRecipientRequest | null {
+  if (!input || typeof input !== 'object') return null;
+  const value = input as Record<string, unknown>;
+  if (typeof value.endpoint !== 'string' || !value.endpoint.startsWith('https://') || value.endpoint.length > 4096 ||
+      typeof value.recipientSessionId !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(value.recipientSessionId)) return null;
+  return { endpoint: value.endpoint, recipientSessionId: value.recipientSessionId };
+}
+
+export function endNotificationSession(input: unknown): boolean {
+  const request = parseRecipientRequest(input);
+  if (!request) return false;
+  detachNotificationRecipient(request.endpoint, request.recipientSessionId);
+  return true;
+}
+
+
 // Release-driven delivery. Failures never turn a committed release into an API
 // failure. Durable claims prevent concurrent releases from sending duplicates.
 export async function sendRoundOpeningNotifications(competitionId?: number): Promise<void> {
@@ -48,7 +65,7 @@ export async function sendRoundOpeningNotifications(competitionId?: number): Pro
         const ttl = Math.floor((Date.parse(attempt.deadline_at) - Date.now()) / 1000);
         if (!settings.competitionEnabled || !settings.eligible || !settings.preferences.enabled ||
             !settings.preferences.roundOpened || !registered || ttl <= 0 ||
-            !isNotificationRecipient(attempt.subscription_id, attempt.user_id)) {
+            !attempt.recipient_session_id || !isNotificationRecipient(attempt.subscription_id, attempt.user_id, attempt.recipient_session_id)) {
           finishRoundOpening(attempt, 'skipped');
           continue;
         }
@@ -58,7 +75,7 @@ export async function sendRoundOpeningNotifications(competitionId?: number): Pro
           icon: '/icons/predictor26-icon.svg', badge: '/icons/predictor26-icon.svg',
           tag: `prediction-round-opened:${attempt.competition_id}:${attempt.user_id}:${attempt.prediction_round}`,
           data: { url: `/competition/${attempt.slug}/predictions`, competitionId: attempt.competition_id, userId: attempt.user_id,
-            predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at }
+            predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at, recipientSessionId: attempt.recipient_session_id }
         }), { TTL: ttl, timeout: 10000 });
         finishRoundOpening(attempt, 'accepted');
       } catch (error) {
@@ -236,14 +253,13 @@ export async function savePushSubscription(
     return false;
   }
 
-  saveUserNotificationSubscription(userId, {
+  return saveUserNotificationSubscription(userId, {
+    recipientSessionId: input.recipientSessionId,
     endpoint: input.endpoint,
     subscriptionJson: JSON.stringify(input),
     userAgent,
     browserBrand: browserBrandFromHints(clientHints)
   }, competitionId);
-
-  return true;
 }
 
 export function startNotificationReminderScheduler(): void {
@@ -323,7 +339,7 @@ async function runDuePredictionReminders(competitionId: number): Promise<Notific
           !(candidate.reminder_hours === 9 ? settings.preferences.reminder9h : settings.preferences.reminder1h)) continue;
       const subscriptionActive = listCompetitionNotificationBrowsers(candidate.user_id, competitionId).some(subscription => subscription.id === candidate.subscription_id);
       if (!subscriptionActive || Date.parse(candidate.deadline_at) <= Date.now()) continue;
-      if (!isNotificationRecipient(candidate.subscription_id, candidate.user_id)) {
+      if (!isNotificationRecipient(candidate.subscription_id, candidate.user_id, candidate.recipient_session_id)) {
         skipNotificationReminder(candidate);
         continue;
       }
@@ -332,7 +348,7 @@ async function runDuePredictionReminders(competitionId: number): Promise<Notific
       try {
         await webPush.sendNotification(
           JSON.parse(candidate.subscription_json) as PushSubscription,
-          JSON.stringify(payload),
+          JSON.stringify({ ...payload, data: { ...payload.data, recipientSessionId: candidate.recipient_session_id } }),
           { TTL: Math.max(1, Math.floor((Date.parse(candidate.deadline_at) - Date.now()) / 1000)) }
         );
         markReminderAttempted({
@@ -460,7 +476,7 @@ export async function sendTestNotification(userId: number, competitionId: number
   let sent = 0;
 
   for (const subscription of subscriptions) {
-    if (!isNotificationRecipient(subscription.id, userId)) continue;
+    if (!isNotificationRecipient(subscription.id, userId, subscription.recipient_session_id)) continue;
     try {
       await webPush.sendNotification(
         JSON.parse(subscription.subscription_json) as PushSubscription,
@@ -474,6 +490,7 @@ export async function sendTestNotification(userId: number, competitionId: number
             url: `/competition/${findCompetitionForAdmin(competitionId)?.slug}/settings`,
             competitionId,
             userId,
+            recipientSessionId: subscription.recipient_session_id,
             test: true
           }
         })
@@ -595,6 +612,7 @@ function getShortRoundLabel(label: string): string {
 
 function isValidSubscriptionRequest(input: Partial<SavePushSubscriptionRequest> | undefined): input is SavePushSubscriptionRequest {
   return (
+    typeof input?.recipientSessionId === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(input.recipientSessionId) &&
     typeof input?.endpoint === 'string' &&
     input.endpoint.startsWith('https://') &&
     typeof input.keys?.p256dh === 'string' &&

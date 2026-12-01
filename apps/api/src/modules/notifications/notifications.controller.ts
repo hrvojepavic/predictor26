@@ -3,6 +3,7 @@ import { NextFunction, Request, Response } from 'express';
 import { SavePushSubscriptionRequest, SavePushSubscriptionResponse, UpdateNotificationSettingsRequest } from './notifications.interfaces.js';
 import {
   getNotificationConfig,
+  endNotificationSession,
   isCompetitionClosed,
   getNotificationSettings,
   getUserNotificationPreferences,
@@ -13,6 +14,14 @@ import {
   updateNotificationSettings
 } from './notifications.service.js';
 import { resolveCompetitionIdForAdmin, resolveCompetitionIdForViewer } from '../competitions/competitions.service.js';
+
+export function endNotificationSessionController(req: Request, res: Response, next: NextFunction): void {
+  try {
+    if (!endNotificationSession(req.body)) { res.status(400).json({ message: 'Invalid notification session.' }); return; }
+    res.sendStatus(204);
+  } catch (error) { next(error); }
+}
+
 
 export async function getNotificationConfigController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

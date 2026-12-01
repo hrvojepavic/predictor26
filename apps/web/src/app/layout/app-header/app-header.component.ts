@@ -115,10 +115,10 @@ export class AppHeaderComponent {
     this.finalResults.openFinalResults();
   }
 
-  protected logout(): void {
+  protected async logout(): Promise<void> {
     this.closeMenu();
     this.competitionsService.clearCompetitions();
-    this.appState.clearSession();
+    await this.appState.clearSession();
     void this.router.navigateByUrl('/login');
   }
 

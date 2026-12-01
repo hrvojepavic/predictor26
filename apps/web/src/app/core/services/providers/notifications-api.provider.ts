@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { AppStateService } from '@core/state/app-state.service';
 
 import {
   AdminNotificationSettingsResponse,
@@ -17,6 +18,7 @@ import {
 })
 export class NotificationsApiProvider {
   private readonly http = inject(HttpClient);
+  private readonly appState = inject(AppStateService);
 
   getConfig(competitionId?: number) {
     return this.http.get<NotificationConfigResponse>('/api/notifications/config', competitionId === undefined
@@ -32,7 +34,7 @@ export class NotificationsApiProvider {
   }
 
   addBrowser(competitionId: number, subscription: PushSubscription) {
-    return this.http.post<NotificationPreferencesResponse>(`/api/competitions/${competitionId}/notification-browsers`, subscription.toJSON());
+    return this.http.post<NotificationPreferencesResponse>(`/api/competitions/${competitionId}/notification-browsers`, { ...subscription.toJSON(), recipientSessionId: this.appState.sessionId() });
   }
 
   removeBrowser(competitionId: number, browserId: number) {
@@ -40,7 +42,11 @@ export class NotificationsApiProvider {
   }
 
   saveSubscription(subscription: PushSubscription) {
-    return this.http.post<SavePushSubscriptionResponse>('/api/notifications/subscriptions', subscription.toJSON());
+    return this.http.post<SavePushSubscriptionResponse>('/api/notifications/subscriptions', { ...subscription.toJSON(), recipientSessionId: this.appState.sessionId() });
+  }
+
+  detachRecipient(endpoint: string, recipientSessionId: string) {
+    return this.http.post<void>('/api/notifications/subscriptions/logout', { endpoint, recipientSessionId });
   }
 
   getAdminSettings() {

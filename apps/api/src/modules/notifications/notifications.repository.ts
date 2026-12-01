@@ -13,8 +13,8 @@ import {
 
 export { listPendingRoundOpenings, claimRoundOpening, finishRoundOpening } from '../../database/queries/round-opening-notifications.queries.js';
 
-export function saveUserNotificationSubscription(userId: number, input: PushSubscriptionInput, competitionId?: number): void {
-  upsertNotificationSubscription(userId, input, competitionId);
+export function saveUserNotificationSubscription(userId: number, input: PushSubscriptionInput, competitionId?: number): boolean {
+  return upsertNotificationSubscription(userId, input, competitionId);
 }
 
 export function disableUserNotificationSubscription(endpoint: string): void {
@@ -46,3 +46,5 @@ export { listCompetitionNotificationBrowsers, removeCompetitionNotificationBrows
 export { listCompetitionNotificationMembers } from '../../database/queries/notifications.queries.js';
 
 export { isNotificationRecipient, skipNotificationReminder } from '../../database/queries/notifications.queries.js';
+
+export { detachNotificationRecipient } from '../../database/queries/notifications.queries.js';

@@ -5,12 +5,14 @@ import { Competition } from '@models/competition.models';
 
 interface StoredSession {
   readonly token: string;
+  readonly sessionId: string;
   readonly user: AuthUser | null;
   readonly activeCompetition: Competition | null;
 }
 
 interface PersistedSession {
   readonly token: string;
+  readonly sessionId: string;
   readonly activeCompetition?: Competition | null;
 }
 
@@ -22,7 +24,9 @@ const sessionStorageKey = 'predictor26.session';
 export class AppStateService {
   private readonly sessionSignal = signal<StoredSession | null>(readStoredSession());
 
+  private readonly sessionCleanup = new Set<(session: { token: string; sessionId: string }) => Promise<void>>();
   readonly session = this.sessionSignal.asReadonly();
+  readonly sessionId = computed(() => this.sessionSignal()?.sessionId ?? null);
   readonly currentUser = computed(() => this.sessionSignal()?.user ?? null);
   readonly token = computed(() => this.sessionSignal()?.token ?? null);
   readonly activeCompetition = computed(() => this.sessionSignal()?.activeCompetition ?? null);
@@ -31,39 +35,42 @@ export class AppStateService {
   setSession(session: { readonly token: string; readonly user: AuthUser }): void {
     this.sessionSignal.set({
       ...session,
+      sessionId: crypto.randomUUID(),
       activeCompetition: null
     });
-    writeStoredSession(session.token, null);
+    writeStoredSession(session.token, null, this.sessionId()!);
   }
 
   updateCurrentUser(user: AuthUser): void {
     const session = this.sessionSignal();
 
-    if (!session || (session.user !== null && session.user.id !== user.id)) {
+    if (!session || !isStoredSession(session.sessionId) || (session.user !== null && session.user.id !== user.id)) {
       return;
     }
 
     this.sessionSignal.set({
       token: session.token,
+      sessionId: session.sessionId,
       user,
       activeCompetition: session.activeCompetition
     });
-    writeStoredSession(session.token, session.activeCompetition);
+    writeStoredSession(session.token, session.activeCompetition, session.sessionId);
   }
 
   setToken(token: string): void {
     this.sessionSignal.set({
       token,
+      sessionId: crypto.randomUUID(),
       user: null,
       activeCompetition: null
     });
-    writeStoredSession(token, null);
+    writeStoredSession(token, null, this.sessionId()!);
   }
 
   setActiveCompetition(competition: Competition): void {
     const session = this.sessionSignal();
 
-    if (!session) {
+    if (!session || !isStoredSession(session.sessionId)) {
       return;
     }
 
@@ -71,13 +78,13 @@ export class AppStateService {
       ...session,
       activeCompetition: competition
     });
-    writeStoredSession(session.token, competition);
+    writeStoredSession(session.token, competition, session.sessionId);
   }
 
   clearActiveCompetition(): void {
     const session = this.sessionSignal();
 
-    if (!session) {
+    if (!session || !isStoredSession(session.sessionId)) {
       return;
     }
 
@@ -85,13 +92,29 @@ export class AppStateService {
       ...session,
       activeCompetition: null
     });
-    writeStoredSession(session.token, null);
+    writeStoredSession(session.token, null, this.sessionId()!);
   }
 
-  clearSession(): void {
-    this.sessionSignal.set(null);
-    localStorage.removeItem(sessionStorageKey);
+  registerSessionCleanup(cleanup: (session: { token: string; sessionId: string }) => Promise<void>): () => void {
+    this.sessionCleanup.add(cleanup);
+    return () => this.sessionCleanup.delete(cleanup);
   }
+
+  async clearSession(): Promise<void> {
+    const session = this.sessionSignal();
+    this.sessionSignal.set(null);
+    // A stale tab's 401/logout must not erase a newer login in another tab.
+    try {
+      const stored = JSON.parse(localStorage.getItem(sessionStorageKey) ?? 'null');
+      if (!stored || stored.sessionId === session?.sessionId) localStorage.removeItem(sessionStorageKey);
+    } catch { localStorage.removeItem(sessionStorageKey); }
+    if (session) await Promise.allSettled(Array.from(this.sessionCleanup, cleanup => cleanup(session)));
+  }
+}
+
+function isStoredSession(sessionId: string): boolean {
+  try { return JSON.parse(localStorage.getItem(sessionStorageKey) ?? 'null')?.sessionId === sessionId; }
+  catch { return false; }
 }
 
 function readStoredSession(): StoredSession | null {
@@ -108,7 +131,11 @@ function readStoredSession(): StoredSession | null {
       return null;
     }
 
+    const sessionId = typeof parsedSession.sessionId === 'string' && parsedSession.sessionId
+      ? parsedSession.sessionId : crypto.randomUUID();
+    if (!parsedSession.sessionId) writeStoredSession(parsedSession.token, normalizePersistedCompetition(parsedSession.activeCompetition), sessionId);
     return {
+      sessionId,
       token: parsedSession.token,
       user: null,
       activeCompetition: normalizePersistedCompetition(parsedSession.activeCompetition)
@@ -119,8 +146,8 @@ function readStoredSession(): StoredSession | null {
   }
 }
 
-function writeStoredSession(token: string, activeCompetition: Competition | null): void {
-  localStorage.setItem(sessionStorageKey, JSON.stringify({ token, activeCompetition } satisfies PersistedSession));
+function writeStoredSession(token: string, activeCompetition: Competition | null, sessionId: string): void {
+  localStorage.setItem(sessionStorageKey, JSON.stringify({ token, activeCompetition, sessionId } satisfies PersistedSession));
 }
 
 function normalizePersistedCompetition(value: unknown): Competition | null {
