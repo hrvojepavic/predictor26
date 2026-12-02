@@ -40,6 +40,8 @@ export class App {
       const token = this.appState.token();
       if (user && token) {
         untracked(() => { void this.notificationBrowserAccount.synchronize(user.id, token).catch(() => {}); });
+      } else if (!token) {
+        untracked(() => { void this.notificationBrowserAccount.clearLoggedOutRecipient(); });
       }
     });
 

@@ -3,6 +3,7 @@ import { getPredictionRound } from '../../shared/utils/prediction-round.js';
 import { openDatabase } from '../index.js';
 
 export interface NotificationSubscriptionRow {
+  readonly recipient_session_id: string | null;
   readonly id: number;
   readonly user_id: number;
   readonly endpoint: string;
@@ -11,6 +12,7 @@ export interface NotificationSubscriptionRow {
 }
 
 export interface ReminderCandidateRow {
+  readonly recipient_session_id: string | null;
   readonly competition_id: number;
   readonly competition_slug: string;
   readonly competition_name: string;
@@ -53,6 +55,7 @@ export interface ReminderAttemptRow {
 }
 
 export interface PushSubscriptionInput {
+  readonly recipientSessionId: string;
   readonly endpoint: string;
   readonly subscriptionJson: string;
   readonly userAgent: string | null;
@@ -70,29 +73,32 @@ export interface ReminderAttemptInput {
   readonly errorMessage: string | null;
 }
 
-export function upsertNotificationSubscription(userId: number, input: PushSubscriptionInput, competitionId?: number): void {
+export function upsertNotificationSubscription(userId: number, input: PushSubscriptionInput, competitionId?: number): boolean {
   const db = openDatabase();
 
   try {
-    db.transaction(() => {
+    return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM notification_logged_out_sessions WHERE session_id = ?').get(input.recipientSessionId)) return false;
     db.prepare(
       `
-        INSERT INTO notification_subscriptions (user_id, endpoint, subscription_json, user_agent, browser_brand, is_enabled)
-        VALUES (?, ?, ?, ?, ?, 1)
+        INSERT INTO notification_subscriptions (user_id, endpoint, subscription_json, user_agent, browser_brand, recipient_session_id, is_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT(endpoint) DO UPDATE SET
           user_id = excluded.user_id,
+          recipient_session_id = excluded.recipient_session_id,
           subscription_json = excluded.subscription_json,
           user_agent = excluded.user_agent,
           browser_brand = COALESCE(excluded.browser_brand, notification_subscriptions.browser_brand),
           is_enabled = 1,
           updated_at = CURRENT_TIMESTAMP
       `
-    ).run(userId, input.endpoint, input.subscriptionJson, input.userAgent, input.browserBrand ?? null);
+    ).run(userId, input.endpoint, input.subscriptionJson, input.userAgent, input.browserBrand ?? null, input.recipientSessionId);
       if (competitionId !== undefined) {
         db.prepare(`INSERT OR IGNORE INTO competition_notification_browsers (competition_id, user_id, subscription_id)
           SELECT ?, ?, id FROM notification_subscriptions WHERE endpoint = ? AND user_id = ?`).run(competitionId, userId, input.endpoint, userId);
       }
-    })();
+    return true;
+    }).immediate();
   } finally {
     db.close();
   }
@@ -126,10 +132,12 @@ export function listNotificationSubscriptionsForUser(userId: number): Notificati
             user_id,
             endpoint,
             subscription_json,
+            recipient_session_id,
             is_enabled
           FROM notification_subscriptions
           WHERE user_id = ?
             AND is_enabled = 1
+            AND recipient_session_id IS NOT NULL
           ORDER BY created_at ASC
         `
       )
@@ -246,6 +254,7 @@ export function listReminderCandidates(competitionId: number): ReminderCandidate
             notification_subscriptions.id AS subscription_id,
             notification_subscriptions.endpoint,
             notification_subscriptions.subscription_json,
+            notification_subscriptions.recipient_session_id,
             notification_subscriptions.user_agent, notification_subscriptions.browser_brand
           FROM users
           INNER JOIN competitions ON competitions.id = ?
@@ -254,6 +263,7 @@ export function listReminderCandidates(competitionId: number): ReminderCandidate
           INNER JOIN notification_subscriptions
             ON notification_subscriptions.id = browsers.subscription_id
             AND notification_subscriptions.is_enabled = 1
+            AND notification_subscriptions.recipient_session_id IS NOT NULL
           INNER JOIN competition_users
             ON competition_users.user_id = users.id
             AND competition_users.competition_id = ?
@@ -324,6 +334,7 @@ export function listReminderCandidates(competitionId: number): ReminderCandidate
             notification_subscriptions.id,
             notification_subscriptions.endpoint,
             notification_subscriptions.subscription_json,
+            notification_subscriptions.recipient_session_id,
             notification_subscriptions.user_agent, notification_subscriptions.browser_brand
           ORDER BY round_summaries.deadline_at ASC, reminder_windows.reminder_hours DESC
         `
@@ -472,10 +483,11 @@ export function listCompetitionNotificationMembers(competitionId: number): Array
   } finally { db.close(); }
 }
 
-export function isNotificationRecipient(subscriptionId: number, userId: number): boolean {
+export function isNotificationRecipient(subscriptionId: number, userId: number, sessionId?: string | null): boolean {
   const db = openDatabase();
   try {
-    return !!db.prepare('SELECT 1 FROM notification_subscriptions WHERE id = ? AND user_id = ? AND is_enabled = 1').get(subscriptionId, userId);
+    return !!db.prepare(`SELECT 1 FROM notification_subscriptions WHERE id = ? AND user_id = ? AND is_enabled = 1
+      AND recipient_session_id IS NOT NULL AND (? IS NULL OR recipient_session_id = ?)`).get(subscriptionId, userId, sessionId ?? null, sessionId ?? null);
   } finally { db.close(); }
 }
 
@@ -485,5 +497,20 @@ export function skipNotificationReminder(candidate: ReminderCandidateRow): void 
     db.prepare(`INSERT OR IGNORE INTO notification_reminder_skips
       (competition_id, user_id, subscription_id, prediction_round, reminder_hours) VALUES (?, ?, ?, ?, ?)`)
       .run(candidate.competition_id, candidate.user_id, candidate.subscription_id, candidate.prediction_round, candidate.reminder_hours);
+  } finally { db.close(); }
+}
+
+// The unguessable session ID plus endpoint is a narrowly scoped logout capability.
+// This also works offline-later or after the login token has become invalid.
+export function detachNotificationRecipient(endpoint: string, sessionId: string): void {
+  const db = openDatabase();
+  try {
+    db.transaction(() => {
+      const current = db.prepare('SELECT 1 FROM notification_subscriptions WHERE endpoint = ? AND recipient_session_id = ?').get(endpoint, sessionId);
+      if (!current) return;
+      db.prepare('INSERT OR IGNORE INTO notification_logged_out_sessions (session_id) VALUES (?)').run(sessionId);
+      db.prepare(`UPDATE notification_subscriptions SET recipient_session_id = NULL, updated_at = CURRENT_TIMESTAMP
+        WHERE endpoint = ? AND recipient_session_id = ?`).run(endpoint, sessionId);
+    }).immediate();
   } finally { db.close(); }
 }

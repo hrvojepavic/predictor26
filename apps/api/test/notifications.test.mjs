@@ -17,6 +17,8 @@ process.env.VAPID_PUBLIC_KEY = keys.publicKey;
 process.env.VAPID_PRIVATE_KEY = keys.privateKey;
 const { openDatabase } = await import('../dist/database/index.js');
 const queries = await import('../dist/database/queries/notifications.queries.js');
+const saveSubscriptionRow = (userId, input, competitionId) => queries.upsertNotificationSubscription(userId,
+  { recipientSessionId: `test-session-${userId}`, ...input }, competitionId);
 const service = await import('../dist/modules/notifications/notifications.service.js');
 const { browserBrandFromHints, formatBrowserLabel } = await import('../dist/shared/utils/notification-browser.js');
 const releaseQueries = await import('../dist/database/queries/matches.queries.js');
@@ -30,21 +32,21 @@ for (const id of [101,102]) {
   db.prepare(`INSERT INTO matches (id,competition_id,match_number,stage,round_label,kickoff_at,source_time_zone,home_team_name,away_team_name,venue,city)
     VALUES (?,?,1,'league','Week 1',?,'UTC','Home','Away','Ground','City')`).run(id,id,new Date(Date.now()+58*60000).toISOString());
 }
-queries.upsertNotificationSubscription(101, { endpoint: 'https://push.example.test/101', subscriptionJson: '{}', userAgent: 'Test' });
+saveSubscriptionRow(101, { endpoint: 'https://push.example.test/101', subscriptionJson: '{}', userAgent: 'Test' });
 const off = { enabled: false, reminder9h: false, roundOpened: false, reminder1h: false };
 const all = { enabled: true, reminder9h: true, roundOpened: false, reminder1h: true };
 let payloads = [];
 const originalSend = webPush.sendNotification;
 
 beforeEach(() => {
-  db.exec(`DELETE FROM notification_round_openings; DELETE FROM competition_notification_preferences; DELETE FROM notification_reminder_deliveries;
+  db.exec(`DELETE FROM notification_logged_out_sessions; DELETE FROM notification_round_openings; DELETE FROM competition_notification_preferences; DELETE FROM notification_reminder_deliveries;
     DELETE FROM notification_reminder_attempts; DELETE FROM notification_reminder_skips; DELETE FROM predictions; DELETE FROM competition_notification_browsers;
     UPDATE notification_subscriptions SET is_enabled = 1, browser_brand = NULL;
     UPDATE competitions SET notification_reminders_enabled = 1,is_finished = 0,is_archived = 0;
     UPDATE competition_users SET is_verified = 1;
     DELETE FROM matches WHERE id > 102;`);
   db.prepare('UPDATE matches SET kickoff_at = ?,released_for_predictions = 1,is_postponed = 0').run(new Date(Date.now()+58*60000).toISOString());
-  for (const competitionId of [101,102]) queries.upsertNotificationSubscription(101, { endpoint: 'https://push.example.test/101', subscriptionJson: '{}', userAgent: 'Chrome/120 Safari/537 Windows' }, competitionId);
+  for (const competitionId of [101,102]) saveSubscriptionRow(101, { endpoint: 'https://push.example.test/101', subscriptionJson: '{}', userAgent: 'Chrome/120 Safari/537 Windows' }, competitionId);
   payloads = [];
   webPush.sendNotification = async (_subscription, payload) => { payloads.push(JSON.parse(payload)); return {}; };
 });
@@ -55,6 +57,63 @@ function restartDatabase() {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `const {openDatabase}=await import(${JSON.stringify(moduleUrl)}); openDatabase().close();`], { env: process.env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 }
+
+test('logout detaches only the current browser session and preserves preferences, associations and other devices', async (t) => {
+  t.after(() => db.prepare("DELETE FROM notification_subscriptions WHERE endpoint='https://push.example.test/other-device'").run());
+  queries.upsertNotificationPreferences(101,101,{...all,roundOpened:true});
+  queries.upsertNotificationPreferences(101,102,all);
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/other-device',subscriptionJson:'{}',userAgent:'Chrome',recipientSessionId:'other-device-session'},101);
+  const before=queries.listCompetitionNotificationBrowsers(101,101).length;
+  assert.equal(service.endNotificationSession({endpoint:'https://push.example.test/101',recipientSessionId:'test-session-101'}),true);
+  assert.equal(queries.isNotificationRecipient(queries.listCompetitionNotificationBrowsers(101,101)[0].id,101,'test-session-101'),false);
+  assert.equal(queries.listCompetitionNotificationBrowsers(101,101).length,before);
+  assert.equal(queries.getNotificationPreferences(101,101).preferences.roundOpened,true);
+  await service.sendDuePredictionRemindersForCompetition(102);
+  assert.equal(payloads.length,0);
+  await service.sendTestNotification(101,101);
+  assert.equal(payloads.length,1);
+  assert.equal(payloads[0].data.recipientSessionId,'other-device-session');
+  // A stale registration from the logged-out session cannot reactivate it.
+  assert.equal(saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'}),false);
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari',recipientSessionId:'fresh-login-session'});
+  service.endNotificationSession({endpoint:'https://push.example.test/101',recipientSessionId:'test-session-101'});
+  assert.equal(queries.isNotificationRecipient(queries.listCompetitionNotificationBrowsers(101,101)[0].id,101,'fresh-login-session'),true);
+  db.prepare("DELETE FROM notification_subscriptions WHERE endpoint='https://push.example.test/other-device'").run();
+});
+
+test('queued round openings are skipped after logout, including a later login of the same account', async () => {
+  queries.upsertNotificationPreferences(101,101,{...all,roundOpened:true});
+  db.exec('UPDATE matches SET released_for_predictions=0');
+  releaseQueries.releaseMatchesForRound(101,'Week 1');
+  service.endNotificationSession({endpoint:'https://push.example.test/101',recipientSessionId:'test-session-101'});
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari',recipientSessionId:'fresh-login-session'});
+  await service.sendRoundOpeningNotifications();
+  assert.equal(payloads.length,0);
+});
+
+test('legacy last-recipient records cannot receive or be activated by legacy subscription requests', async () => {
+  db.exec('UPDATE notification_subscriptions SET recipient_session_id=NULL');
+  queries.upsertNotificationPreferences(101,101,all);
+  await service.sendDuePredictionRemindersForCompetition(101);
+  await service.sendTestNotification(101,101);
+  assert.equal(payloads.length,0);
+  assert.equal(await service.savePushSubscription(101,{endpoint:'https://push.example.test/101',keys:{p256dh:'test',auth:'test'}},'Safari'),false);
+});
+
+test('logout requires the exact session capability', async () => {
+  const app=express(); app.use(express.json()); app.use('/api',notificationsRoutes);
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  const origin=`http://127.0.0.1:${server.address().port}`;
+  const input={endpoint:'https://push.example.test/101',recipientSessionId:'test-session-101'};
+  const post=(path,body,token)=>fetch(origin+'/api/notifications/'+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});
+  try {
+    assert.equal((await post('subscriptions/logout',{...input,recipientSessionId:'wrong-session-id'})).status,204);
+    assert.equal(queries.isNotificationRecipient(queries.listCompetitionNotificationBrowsers(101,101)[0].id,101,input.recipientSessionId),true);
+    assert.equal((await post('subscriptions/logout',input)).status,204);
+    assert.equal(queries.isNotificationRecipient(queries.listCompetitionNotificationBrowsers(101,101)[0].id,101,input.recipientSessionId),false);
+  } finally { await new Promise(resolve=>server.close(resolve)); }
+});
 
 test('browser labels prefer specific client hint brands and retain honest User-Agent fallbacks', () => {
   const android='Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36';
@@ -73,7 +132,7 @@ test('browser labels prefer specific client hint brands and retain honest User-A
 });
 
 test('browser brand persists during subscription sync and appears in settings, admin grid and attempts', async () => {
-  const input={endpoint:'https://push.example.test/101',keys:{p256dh:'test',auth:'test'}};
+  const input={endpoint:'https://push.example.test/101',recipientSessionId:'test-session-101',keys:{p256dh:'test',auth:'test'}};
   const android='Mozilla/5.0 (Linux; Android 10; K) Chrome/140.0.0.0 Mobile Safari/537.36';
   await service.savePushSubscription(101,input,android,101,'"Chromium";v="140", "Brave";v="140"');
   assert.equal(service.getUserNotificationPreferences(101,101).browsers[0].name,'Brave on Android');
@@ -101,7 +160,7 @@ test('closed competitions disable notification setup and admin tests without del
     assert.equal(admin.competitionClosed,true);
     assert.equal(admin.remindersEnabled,false);
     assert.equal(service.updateUserNotificationPreferences(101,101,all),null);
-    assert.equal(await service.savePushSubscription(101,{endpoint:'https://push.example.test/closed',keys:{p256dh:'test',auth:'test'}},'Safari',101),false);
+    assert.equal(await service.savePushSubscription(101,{endpoint:'https://push.example.test/closed',recipientSessionId:'test-session-101',keys:{p256dh:'test',auth:'test'}},'Safari',101),false);
     assert.deepEqual(await service.sendTestNotification(101,101),{sent:0,subscriptions:0});
     assert.equal(payloads.length,0);
     assert.equal(service.getUserNotificationPreferences(101,102).competitionClosed,false);
@@ -183,10 +242,10 @@ test('opening queue respects release-time opt-in and current recipient, membersh
   releaseQueries.releaseMatchesForRound(101,'Week 1');
   releaseQueries.releaseMatchesForRound(102,'Week 1'); // No opt-in at release time.
   queries.upsertNotificationPreferences(101,102,{...all,roundOpened:true});
-  queries.upsertNotificationSubscription(102,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'});
+  saveSubscriptionRow(102,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'});
   await service.sendRoundOpeningNotifications();
   assert.equal(payloads.length,0);
-  queries.upsertNotificationSubscription(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'});
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'});
   await service.sendRoundOpeningNotifications();
   assert.equal(payloads.length,0); // Account switches cannot replay an opening.
 });
@@ -201,8 +260,8 @@ test('opening delivery rechecks opt-out, expired deadline, removed browser and c
     'DELETE FROM competition_notification_browsers',
     "UPDATE notification_round_openings SET deadline_at='2000-01-01T00:00:00Z'"
   ]) {
-    db.exec('DELETE FROM notification_round_openings; UPDATE matches SET released_for_predictions=0; UPDATE competitions SET notification_reminders_enabled=1,is_finished=0,is_archived=0; UPDATE competition_users SET is_verified=1');
-    queries.upsertNotificationSubscription(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'},101);
+    db.exec('DELETE FROM notification_logged_out_sessions; DELETE FROM notification_round_openings; UPDATE matches SET released_for_predictions=0; UPDATE competitions SET notification_reminders_enabled=1,is_finished=0,is_archived=0; UPDATE competition_users SET is_verified=1');
+    saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Safari'},101);
     queries.upsertNotificationPreferences(101,101,{...all,roundOpened:true});
     releaseQueries.releaseMatchesForRound(101,'Week 1');
     db.exec(change);
@@ -242,10 +301,10 @@ test('admin notification overview includes all members, defaults off, and isolat
   t.after(() => db.prepare('DELETE FROM competition_users WHERE competition_id=101 AND user_id=102').run());
   queries.upsertNotificationPreferences(101,101,{ ...all, reminder9h:false, roundOpened: false });
   queries.upsertNotificationPreferences(101,102,{ ...all, reminder1h:false });
-  queries.upsertNotificationSubscription(101,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'},101);
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'},101);
   t.after(() => db.prepare("DELETE FROM notification_subscriptions WHERE endpoint='https://push.example.test/overview'").run());
   // A different last recipient must not erase this user's configured browser list.
-  queries.upsertNotificationSubscription(102,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'});
+  saveSubscriptionRow(102,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'});
   db.prepare('UPDATE competitions SET notification_reminders_enabled=0 WHERE id=101').run();
   const overview = await service.getNotificationSettings(101);
   assert.equal(overview.remindersEnabled,false);
@@ -260,7 +319,7 @@ test('admin notification overview includes all members, defaults off, and isolat
 
 test('turning both reminders off clears only this competition browsers and re-enabling restores only the registering browser', (t) => {
   t.after(() => db.prepare("DELETE FROM notification_subscriptions WHERE endpoint='https://push.example.test/second'").run());
-  queries.upsertNotificationSubscription(101, { endpoint: 'https://push.example.test/second', subscriptionJson: '{}', userAgent: 'Firefox/120' }, 101);
+  saveSubscriptionRow(101, { endpoint: 'https://push.example.test/second', subscriptionJson: '{}', userAgent: 'Firefox/120' }, 101);
   queries.upsertNotificationPreferences(101,101,all);
   assert.equal(service.getUserNotificationPreferences(101,101).browsers.length,2);
   service.updateUserNotificationPreferences(101,101,{ ...all, reminder9h:false, roundOpened: false });
@@ -270,7 +329,7 @@ test('turning both reminders off clears only this competition browsers and re-en
   assert.equal(service.getUserNotificationPreferences(101,102).browsers.length,1);
   restartDatabase();
   assert.deepEqual(service.getUserNotificationPreferences(101,101).browsers,[]);
-  queries.upsertNotificationSubscription(101, { endpoint: 'https://push.example.test/second', subscriptionJson: '{}', userAgent: 'Firefox/120' }, 101);
+  saveSubscriptionRow(101, { endpoint: 'https://push.example.test/second', subscriptionJson: '{}', userAgent: 'Firefox/120' }, 101);
   service.updateUserNotificationPreferences(101,101,{ ...all, reminder9h:false, roundOpened: false });
   assert.equal(service.getUserNotificationPreferences(101,101).browsers.length,1);
   assert.equal(service.getUserNotificationPreferences(101,101).browsers[0].name,'Firefox');
@@ -292,18 +351,18 @@ test('choices are independent by competition and timing; master off preserves ti
 test('opting in with 21 hours remaining sends both reminders for that existing round when each becomes due', async () => {
   db.prepare('UPDATE matches SET kickoff_at=? WHERE id=101').run(new Date(Date.now()+21*60*60000).toISOString());
   service.updateUserNotificationPreferences(101,101,all);
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,0);
   // Move the same round into each due window, without changing the opt-in again.
   db.prepare('UPDATE matches SET kickoff_at=? WHERE id=101').run(new Date(Date.now()+538*60000).toISOString());
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,1);
   assert.equal(payloads[0].data.reminderHours,9);
   db.prepare('UPDATE matches SET kickoff_at=? WHERE id=101').run(new Date(Date.now()+58*60000).toISOString());
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,2);
   assert.equal(payloads[1].data.reminderHours,1);
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,2);
 });
 
@@ -383,7 +442,7 @@ test('only the selected nine-hour reminder sends during its window', async () =>
 
 test('overlapping jobs share a run, and opting out during delivery stops remaining subscriptions', async () => {
   queries.upsertNotificationPreferences(101,101,all);
-  queries.upsertNotificationSubscription(101,{ endpoint:'https://push.example.test/second',subscriptionJson:'{}',userAgent:'Test' },101);
+  saveSubscriptionRow(101,{ endpoint:'https://push.example.test/second',subscriptionJson:'{}',userAgent:'Test' },101);
   let release;
   webPush.sendNotification = async () => { await new Promise(resolve => { release=resolve; }); return {}; };
   const first = service.sendDuePredictionRemindersForCompetition(101);
@@ -419,7 +478,7 @@ test('API requires login and membership, ignores forged user identity, and valid
     assert.equal((await fetch(url.replace('/101/','/999/'),{headers})).status,403);
     const browsersUrl=url.replace('notification-preferences','notification-browsers');
     assert.equal((await fetch(browsersUrl,{method:'POST',headers:{...headers,Authorization:`Bearer ${other}`},body:'{}'})).status,403);
-    const added=await fetch(browsersUrl,{method:'POST',headers,body:JSON.stringify({ endpoint:'https://push.example.test/api-browser',keys:{p256dh:'test',auth:'test'} })});
+    const added=await fetch(browsersUrl,{method:'POST',headers,body:JSON.stringify({ endpoint:'https://push.example.test/api-browser',recipientSessionId:'test-session-101',keys:{p256dh:'test',auth:'test'} })});
     assert.equal(added.status,201);
     const browserId=(await added.json()).browsers.at(-1).id;
     assert.equal((await fetch(`${browsersUrl}/${browserId}`,{method:'DELETE',headers})).status,200);
@@ -431,7 +490,7 @@ test('API requires login and membership, ignores forged user identity, and valid
 });
 
 test('browser removal is competition scoped, cannot remove the last browser, and survives restart', () => {
-  queries.upsertNotificationSubscription(101,{endpoint:'https://push.example.test/second',subscriptionJson:'{}',userAgent:'Firefox/120 Linux'},101);
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/second',subscriptionJson:'{}',userAgent:'Firefox/120 Linux'},101);
   const browsers = service.getUserNotificationPreferences(101,101).browsers;
   assert.equal(browsers.length,2);
   assert.equal(browsers[0].name,'Chrome/Chromium on Windows');
@@ -464,20 +523,20 @@ test('shared-browser login preserves both accounts choices, selects the last acc
   queries.upsertNotificationPreferences(101,101,all);
   const browser = {endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Firefox/120'};
   // Login as B without opting in: retain A associations, send to neither account.
-  queries.upsertNotificationSubscription(102,browser);
+  saveSubscriptionRow(102,browser);
   assert.equal(queries.listCompetitionNotificationBrowsers(101,101).length,1);
   assert.equal(queries.listCompetitionNotificationBrowsers(102,101).length,0);
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,0);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM notification_reminder_skips').get().count,1);
   // A returns inside the due window: the skipped reminder is not replayed.
-  queries.upsertNotificationSubscription(101,browser);
-  await service.sendDuePredictionReminders(101);
+  saveSubscriptionRow(101,browser);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,0);
   // B opts in on the same browser and is now its recipient.
-  queries.upsertNotificationSubscription(102,browser,101);
+  saveSubscriptionRow(102,browser,101);
   queries.upsertNotificationPreferences(102,101,all);
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,1);
   assert.equal(payloads[0].data.userId,102);
   assert.equal(queries.listCompetitionNotificationBrowsers(101,101).length,1);
@@ -485,34 +544,43 @@ test('shared-browser login preserves both accounts choices, selects the last acc
   restartDatabase();
   assert.deepEqual(queries.getNotificationPreferences(101,101).preferences,all);
   // A's next round resumes with its saved association, without another opt-in.
-  queries.upsertNotificationSubscription(101,browser);
+  saveSubscriptionRow(101,browser);
   db.prepare("UPDATE matches SET round_label='Week 2' WHERE id=101").run();
-  await service.sendDuePredictionReminders(101);
+  await service.sendDuePredictionRemindersForCompetition(101);
   assert.equal(payloads.length,2);
   assert.equal(payloads[1].data.userId,101);
 });
 
-test('service worker drops pushes for a different account or missing recipient and never replays them', async () => {
-  let recipient = {userId:102};
+test('service worker checks the local login session without depending on network access', async () => {
+  let recipient = {userId:102,sessionId:'session-B'};
   const shown = [];
   const handlers = {};
+  let fetches = 0;
   runInNewContext(readFileSync(new URL('../../web/public/notification-sw.js', import.meta.url),'utf8'), {
     self: {addEventListener:(name,handler) => {handlers[name]=handler;},
       registration:{showNotification:async (title,options) => {shown.push({title,options});}}},
-    caches:{open:async () => ({match:async () => recipient ? {json:async () => recipient} : undefined})}
+    caches:{open:async () => ({match:async () => recipient ? {json:async () => recipient} : undefined})},
+    fetch:async () => {fetches++; throw new Error('Offline');}
   });
-  const push = async (userId) => {
+  const push = async (userId, recipientSessionId='session-A') => {
     let work;
-    handlers.push({data:{json:() => ({title:'Reminder',data:{userId}})},waitUntil:promise => {work=promise;}});
+    handlers.push({data:{json:() => ({title:'Reminder',data:{userId,recipientSessionId}})},waitUntil:promise => {work=promise;}});
     await work;
   };
   await push(101);
   assert.equal(shown.length,0);
-  recipient = {userId:101};
-  assert.equal(shown.length,0);
+  recipient={userId:101,sessionId:'session-A'};
   await push(101);
   assert.equal(shown.length,1);
-  recipient = null;
-  await push(101);
+  recipient={userId:101,sessionId:'new-session-A'};
+  await push(101); // Old queued push cannot follow a new login of the same account.
   assert.equal(shown.length,1);
+  await push(101,'new-session-A');
+  assert.equal(shown.length,2);
+  recipient=null; // Logout clears the local recipient, even offline.
+  await push(101,'new-session-A');
+  recipient={userId:101}; // Legacy cache is not a current login session.
+  await push(101);
+  assert.equal(shown.length,2);
+  assert.equal(fetches,0);
 });

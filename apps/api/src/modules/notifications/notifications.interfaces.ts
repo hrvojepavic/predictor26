@@ -4,9 +4,15 @@ export interface PushSubscriptionKeysRequest {
 }
 
 export interface SavePushSubscriptionRequest {
+  readonly recipientSessionId: string;
   readonly endpoint: string;
   readonly expirationTime?: number | null;
   readonly keys: PushSubscriptionKeysRequest;
+}
+
+export interface NotificationRecipientRequest {
+  readonly endpoint: string;
+  readonly recipientSessionId: string;
 }
 
 export interface NotificationConfigResponse {

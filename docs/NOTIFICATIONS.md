@@ -23,9 +23,9 @@ The automatic arrival drawer remains removed. The admin competition switch and v
 - `POST /api/competitions/:competitionId/notification-browsers` accepts the current push subscription.
 - `DELETE /api/competitions/:competitionId/notification-browsers/:browserId` removes a registration; returns 409 for the last browser.
 
-Browser registration uses `competition_notification_browsers`, keyed by competition, user and subscription. Its one-time creation preserves previously opted-in users' active subscriptions; it never opts default-off users in. Later startups do not re-add removed browsers or reset preferences. Returned browser records contain an ID, display name and endpoint fingerprint, not push endpoint URLs or keys. Account switches preserve all users' saved competition/browser associations. The subscription's `user_id` now identifies the last logged-in recipient. Login synchronizes existing subscriptions automatically without requesting permission or changing reminder choices; logout does not clear the recipient. Only that account receives on this browser, even after logout. Returning to an earlier account restores its saved associations without another opt-in.
+Browser registration uses `competition_notification_browsers`, keyed by competition, user and subscription. Its one-time creation preserves previously opted-in users' active subscriptions; it never opts default-off users in. Later startups do not re-add removed browsers or reset preferences. Returned browser records contain an ID, display name and endpoint fingerprint, not push endpoint URLs or keys. Account switches preserve all users' saved competition/browser associations. The subscription's `user_id` identifies the recipient, while `recipient_session_id` authorizes delivery for the current browser login. Login synchronizes existing subscriptions without requesting permission or changing preferences. Logout clears local display authorization and detaches that session on the server, preserving saved associations. Returning to an account restores delivery after authenticated synchronization without another opt-in.
 
-The frontend persists the recipient in Cache Storage and synchronizes the server on authenticated session restoration/login. Focus/online events retry only a failed synchronization for the current session; successful or in-flight synchronization causes no additional focus/online request; an older tab cannot claim the browser using a stale session. Web Locks serialize account/setup requests across tabs where supported. The service worker checks payload `data.userId` against the persisted recipient and drops mismatches (including pushes in transit); missing recipient data fails closed. This requires users to visit the updated app once to initialize the browser-side recipient. No queued push is retained for replay by the app.
+The frontend persists only the recipient user ID and login session ID in Cache Storage and synchronizes the server on session restoration/login. Focus/online events retry failed synchronization for the current session. Older tabs cannot reclaim the browser using a stale session. Web Locks serialize account/setup requests across tabs where supported. The service worker checks payload `data.userId` and `data.recipientSessionId` against the locally saved recipient before display; it makes no API request and stores no auth token. Logout clears that recipient even offline. Stale notification clicks go to the app root. Users must visit the updated app once to initialize the session binding. No queued push is retained for replay by the app.
 
 At the scheduled send, mismatched recipients are permanently recorded in `notification_reminder_skips` per competition/user/browser/round/timing. Switching accounts back inside the due window does not replay that reminder. Other registered devices and future rounds remain eligible. The skip table is created without resetting preferences or browser registrations. Associations removed by older versions before this change cannot be reconstructed automatically; users must add that browser again.
 
@@ -113,3 +113,37 @@ disabled with an explanation. APIs reject preference/browser setup for closed
 competitions and admin tests cannot send. Existing preferences and browser records
 are preserved, including associations with other competitions. A competition whose
 admin notification switch is merely paused remains configurable by its users.
+
+## Logout and login-bound delivery
+
+A random `sessionId` is persisted with the browser login. Refresh and competition
+navigation preserve it; each new login creates a new ID even for the same account.
+Old tabs cannot overwrite a newer stored login during user refresh or logout.
+`AppStateService.clearSession()` clears login state immediately and runs registered
+local notification cleanup before the header completes logout navigation.
+
+Logout removes the cached recipient first, closes displayed notifications,
+and stores an endpoint/session-scoped detachment for retries. The unauthenticated
+`POST /api/notifications/subscriptions/logout` accepts only the exact endpoint plus
+unguessable session capability; it can only deactivate that binding. It cannot
+register, send, inspect another account, or change preferences. This allows cleanup
+after token invalidation and offline logout. Stale detachments cannot remove a new
+binding, and `notification_logged_out_sessions` prevents old registration requests
+from reactivating a detached session. Browser association records are not deleted.
+
+Display checks are local: a temporary API outage does not suppress an already delivered push. This is browser logout protection, not remote authentication revocation. A server-side token invalidation is detected when the app next checks its login and clears the session.
+
+All outgoing pushes include the session ID. Opening attempts snapshot it at release,
+so queued openings cannot follow a later login, including the same account. Existing
+subscription rows get a NULL session ID on migration and remain inactive until the
+updated app synchronizes a logged-in session. Existing preferences are preserved;
+users need to open/reload the app once, not opt in again. Deploy API, frontend and
+notification-sw.js together. Closing the app while staying signed in still permits
+notifications; explicitly logging out does not.
+
+Validate offline logout and reconnect, logout during a pending registration,
+A-to-B switching, same-account re-login, old queued pushes, unavailable network during display,
+other-device isolation, and a logged-out startup with an old recipient cache. An
+unexpected login screen on notification click can also involve a different browser
+or installed-app storage context; it alone does not establish how the original
+session was lost.

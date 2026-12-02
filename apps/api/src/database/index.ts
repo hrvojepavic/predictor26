@@ -235,6 +235,15 @@ function initializeDatabase(db: Database.Database) {
   if (!subscriptionColumns.some(column => column.name === 'browser_brand')) {
     db.exec('ALTER TABLE notification_subscriptions ADD COLUMN browser_brand TEXT');
   }
+  if (!subscriptionColumns.some(column => column.name === 'recipient_session_id')) {
+    // Legacy subscriptions are inactive until a currently logged-in browser syncs.
+    // Do not infer a live login from the old last-recipient field.
+    db.exec('ALTER TABLE notification_subscriptions ADD COLUMN recipient_session_id TEXT');
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS notification_logged_out_sessions (
+    session_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
   const preferenceColumns = db.prepare('PRAGMA table_info(competition_notification_preferences)').all() as Array<{ name: string }>;
   if (!preferenceColumns.some(column => column.name === 'round_opened')) {
     db.exec('ALTER TABLE competition_notification_preferences ADD COLUMN round_opened INTEGER NOT NULL DEFAULT 0 CHECK(round_opened IN (0, 1))');
@@ -259,6 +268,10 @@ function initializeDatabase(db: Database.Database) {
       PRIMARY KEY(opening_id, user_id, subscription_id)
     );
   `);
+  const openingAttemptColumns = db.prepare('PRAGMA table_info(notification_round_opening_attempts)').all() as Array<{ name: string }>;
+  if (!openingAttemptColumns.some(column => column.name === 'recipient_session_id')) {
+    db.exec('ALTER TABLE notification_round_opening_attempts ADD COLUMN recipient_session_id TEXT');
+  }
   ensureCompetitionNotificationBrowsers(db);
   ensureCompetitionTeamsTableSupportsName(db);
   ensureSuperAdminPredictionsBlocked(db);
