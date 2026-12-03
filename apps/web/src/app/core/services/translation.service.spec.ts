@@ -32,6 +32,24 @@ describe('Translation loading and preferences', () => {
     await ready;
   }
 
+  it('persists notification templates on startup and successful language changes only', async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('caches', { open: async () => ({ put }) });
+    try {
+      const ready = service.initialize();
+      http.expectOne(url(DEFAULT_LANGUAGE)).flush({ ...english, 'push.today': 'Today {{time}}', 'push.complete': 'Complete' });
+      await ready;
+      expect(await put.mock.calls.at(-1)![1].clone().json()).toEqual({language:'en',templates:{'push.today':'Today {{time}}','push.complete':'Complete'}});
+      const changed = service.setLanguage(Language.Croatian);
+      http.expectOne(url(Language.Croatian)).flush({ ...croatian, 'push.today':'Danas {{time}}' });
+      await changed;
+      expect(await put.mock.calls.at(-1)![1].clone().json()).toEqual({language:'hr',templates:{'push.today':'Danas {{time}}','push.complete':'Complete'}});
+      const count = put.mock.calls.length;
+      expect(await service.setLanguage('invalid')).toBe(false);
+      expect(put).toHaveBeenCalledTimes(count);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('loads the default before initialization completes and ignores invalid preferences', async () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, 'unsupported');
     await initialize();

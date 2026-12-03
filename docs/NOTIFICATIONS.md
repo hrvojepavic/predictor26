@@ -147,3 +147,7 @@ other-device isolation, and a logged-out startup with an old recipient cache. An
 unexpected login screen on notification click can also involve a different browser
 or installed-app storage context; it alone does not establish how the original
 session was lost.
+
+- One-hour deadline reminders send with Web Push high urgency; nine-hour reminders and round-opened notifications retain normal urgency. Deadline-based TTL is unchanged. Urgency requests prompt delivery but cannot guarantee device receipt or override notification settings.
+
+Notification titles and bodies use the browser-selected app language (English/Croatian). Startup and successful language changes cache only push.* templates with English fallback in predictor26-notification-language. The service worker renders locally, including today/date and local time, without fetching translations during delivery. Server English remains the fallback for older workers or unavailable storage. Deploy frontend/service worker and API together for the added notification metadata; existing browsers must open the updated app once to save their language.

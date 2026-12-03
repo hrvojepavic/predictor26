@@ -618,5 +618,15 @@
   "content.value_label": "Oznaka vrijednosti (neobavezno)",
   "content.default_value": "Zadana vrijednost (neobavezno)",
   "content.loading": "Učitavanje jezika i sadržaja…",
-  "content.load_failed": "Jezike i sadržaj nije moguće učitati. Ponovno učitajte stranicu."
+  "content.load_failed": "Jezike i sadržaj nije moguće učitati. Ponovno učitajte stranicu.",
+  "push.today": "Kolo za prognoze zatvara se danas u {{time}}.",
+  "push.date": "Kolo za prognoze zatvara se {{date}} u {{time}}.",
+  "push.missing": "Unesite prognoze koje nedostaju: {{count}}.",
+  "push.complete": "Još uvijek možete izmijeniti svoje prognoze.",
+  "push.title_missing": "{{competition}}: {{round}} — preostale prognoze: {{count}}",
+  "push.title_complete": "{{competition}}: {{round}} — sve prognoze unesene",
+  "push.opened_title": "{{round}}: prognoze su otvorene",
+  "push.opened_body": "Novo kolo za prognoze dostupno je u natjecanju {{competition}}. Unesite svoje prognoze prije zatvaranja.",
+  "push.test_title": "{{competition}}: probna obavijest",
+  "push.test_body": "Ovo je ručni test. Vaše postavke obavijesti nisu promijenjene."
 }

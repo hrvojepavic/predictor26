@@ -75,7 +75,7 @@ export async function sendRoundOpeningNotifications(competitionId?: number): Pro
           icon: '/icons/predictor26-icon.svg', badge: '/icons/predictor26-icon.svg',
           tag: `prediction-round-opened:${attempt.competition_id}:${attempt.user_id}:${attempt.prediction_round}`,
           data: { url: `/competition/${attempt.slug}/predictions`, competitionId: attempt.competition_id, userId: attempt.user_id,
-            predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at, recipientSessionId: attempt.recipient_session_id }
+            notificationType: 'roundOpened', competitionName: attempt.name, predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at, recipientSessionId: attempt.recipient_session_id }
         }), { TTL: ttl, timeout: 10000 });
         finishRoundOpening(attempt, 'accepted');
       } catch (error) {
@@ -349,7 +349,10 @@ async function runDuePredictionReminders(competitionId: number): Promise<Notific
         await webPush.sendNotification(
           JSON.parse(candidate.subscription_json) as PushSubscription,
           JSON.stringify({ ...payload, data: { ...payload.data, recipientSessionId: candidate.recipient_session_id } }),
-          { TTL: Math.max(1, Math.floor((Date.parse(candidate.deadline_at) - Date.now()) / 1000)) }
+          {
+            TTL: Math.max(1, Math.floor((Date.parse(candidate.deadline_at) - Date.now()) / 1000)),
+            urgency: candidate.reminder_hours === 1 ? 'high' : 'normal'
+          }
         );
         markReminderAttempted({
           userId: candidate.user_id,
@@ -491,6 +494,7 @@ export async function sendTestNotification(userId: number, competitionId: number
             competitionId,
             userId,
             recipientSessionId: subscription.recipient_session_id,
+            competitionName: findCompetitionForAdmin(competitionId)?.name ?? 'Competition',
             test: true
           }
         })
@@ -573,7 +577,9 @@ function buildReminderPayload(candidate: ReturnType<typeof findReminderCandidate
   const missingCount = Math.max(candidate.expected_count - candidate.submitted_count, 0);
   const roundLabel = getShortRoundLabel(candidate.prediction_round);
   const title = missingCount > 0 ? `${roundLabel}: ${missingCount} predictions left` : `${roundLabel}: predictions complete`;
-  const timing = `Prediction round closes in about ${candidate.reminder_hours} ${candidate.reminder_hours === 1 ? 'hour' : 'hours'}.`;
+  // Older service workers still receive an absolute deadline; updated workers
+  // format this timestamp in the receiving device's timezone.
+  const timing = `Prediction round closes at ${new Date(candidate.deadline_at).toUTCString()}.`;
   const body =
     missingCount > 0
       ? `${timing} Post ${missingCount} missing ${missingCount === 1 ? 'prediction' : 'predictions'}.`
@@ -590,6 +596,8 @@ function buildReminderPayload(candidate: ReturnType<typeof findReminderCandidate
       url: `/competition/${candidate.competition_slug}/predictions`,
       competitionId: candidate.competition_id,
       userId: candidate.user_id,
+      competitionName: candidate.competition_name,
+      roundLabel,
       predictionRound: candidate.prediction_round,
       deadlineAt: candidate.deadline_at,
       reminderHours: candidate.reminder_hours,

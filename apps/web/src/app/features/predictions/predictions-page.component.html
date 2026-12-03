@@ -13,8 +13,8 @@
       <div>
         <span class="progress-title">
           @if (progress.complete) {
-            {{ 'ui.all_predictions_for_p0_entered' | translate: { p0: (progress.label) } }}} @else {
-            {{ 'ui.p0_p1_entered_for_p2' | translate: { p0: (progress.savedCount), p1: (progress.totalCount), p2: (progress.label) } }}}
+            {{ 'ui.all_predictions_for_p0_entered' | translate: { p0: (progress.label | contentText) } }}} @else {
+            {{ 'ui.p0_p1_entered_for_p2' | translate: { p0: (progress.savedCount), p1: (progress.totalCount), p2: (progress.label | contentText) } }}}
         </span>
         <span class="progress-detail">{{ lastSavedMessage() || ('ui.enter_scores_to_save_predictions_automatically' | translate) }}</span>
       </div>

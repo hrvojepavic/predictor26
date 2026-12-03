@@ -19,6 +19,7 @@ export class TranslationService {
   readonly languages = this.languageOptions.asReadonly();
   private initialization?: Promise<void>;
   private selectionVersion = 0;
+  private notificationWrite: Promise<void> = Promise.resolve();
   readonly language = this.selectedLanguage.asReadonly();
 
   constructor() {
@@ -35,6 +36,7 @@ export class TranslationService {
     if (saved !== DEFAULT_LANGUAGE) {
       await this.setLanguage(saved);
     }
+    await this.saveNotificationLanguage();
   }
 
   async configureLanguages(languages: readonly ApplicationLanguage[]): Promise<void> {
@@ -59,6 +61,7 @@ export class TranslationService {
     } catch {
       // Language switching still works when browser storage is unavailable.
     }
+    await this.saveNotificationLanguage();
     return true;
   }
 
@@ -71,6 +74,20 @@ export class TranslationService {
     return template.replace(/\{\{\s*(\w+)\s*}}/g, (placeholder, name: string) =>
       Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : placeholder
     );
+  }
+
+  private saveNotificationLanguage(): Promise<void> {
+    // Keep only notification templates, with English fallback. The worker cannot
+    // read localStorage and must not fetch translations while displaying a push.
+    this.notificationWrite = this.notificationWrite.then(async () => {
+      if (!this.document.defaultView?.caches) return;
+      const cache = await this.document.defaultView.caches.open('predictor26-notification-language');
+      const language = this.language();
+      const merged = { ...this.dictionaries()[DEFAULT_LANGUAGE], ...this.dictionaries()[language] };
+      const templates = Object.fromEntries(Object.entries(merged).filter(([key]) => key.startsWith('push.')));
+      await cache.put('/notification-language', new Response(JSON.stringify({ language, templates })));
+    }).catch(() => { /* Pushes retain their English server fallback if storage is unavailable. */ });
+    return this.notificationWrite;
   }
 
   private load(language: string): Promise<void> {
