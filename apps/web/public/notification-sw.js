@@ -19,7 +19,7 @@ self.addEventListener('push', (event) => {
 
   const title = payload.title || 'Prediction reminder';
   const options = {
-    body: payload.body,
+    body: reminderBody(payload),
     icon: payload.icon || '/icons/predictor26-icon.svg',
     badge: payload.badge || '/icons/predictor26-icon.svg',
     tag: payload.tag,
@@ -39,6 +39,21 @@ self.addEventListener('push', (event) => {
     else await show();
   })());
 });
+
+function reminderBody(payload, now = new Date()) {
+  const data = payload.data;
+  if (data?.reminderHours !== 1 && data?.reminderHours !== 9) return payload.body;
+  const deadline = new Date(data.deadlineAt);
+  if (!Number.isFinite(deadline.getTime()) || !Number.isFinite(data.missingCount)) return payload.body;
+  const isToday = deadline.getFullYear() === now.getFullYear()
+    && deadline.getMonth() === now.getMonth() && deadline.getDate() === now.getDate();
+  const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(deadline);
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(deadline);
+  const action = data.missingCount > 0
+    ? `Submit ${data.missingCount} missing ${data.missingCount === 1 ? 'prediction' : 'predictions'}.`
+    : 'You can still update your predictions.';
+  return `Prediction round closes ${isToday ? 'today' : `on ${date}`} at ${time}. ${action}`;
+}
 
 async function readRecipient() {
   try {

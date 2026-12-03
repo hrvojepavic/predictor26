@@ -349,7 +349,10 @@ async function runDuePredictionReminders(competitionId: number): Promise<Notific
         await webPush.sendNotification(
           JSON.parse(candidate.subscription_json) as PushSubscription,
           JSON.stringify({ ...payload, data: { ...payload.data, recipientSessionId: candidate.recipient_session_id } }),
-          { TTL: Math.max(1, Math.floor((Date.parse(candidate.deadline_at) - Date.now()) / 1000)) }
+          {
+            TTL: Math.max(1, Math.floor((Date.parse(candidate.deadline_at) - Date.now()) / 1000)),
+            urgency: candidate.reminder_hours === 1 ? 'high' : 'normal'
+          }
         );
         markReminderAttempted({
           userId: candidate.user_id,
@@ -573,7 +576,9 @@ function buildReminderPayload(candidate: ReturnType<typeof findReminderCandidate
   const missingCount = Math.max(candidate.expected_count - candidate.submitted_count, 0);
   const roundLabel = getShortRoundLabel(candidate.prediction_round);
   const title = missingCount > 0 ? `${roundLabel}: ${missingCount} predictions left` : `${roundLabel}: predictions complete`;
-  const timing = `Prediction round closes in about ${candidate.reminder_hours} ${candidate.reminder_hours === 1 ? 'hour' : 'hours'}.`;
+  // Older service workers still receive an absolute deadline; updated workers
+  // format this timestamp in the receiving device's timezone.
+  const timing = `Prediction round closes at ${new Date(candidate.deadline_at).toUTCString()}.`;
   const body =
     missingCount > 0
       ? `${timing} Post ${missingCount} missing ${missingCount === 1 ? 'prediction' : 'predictions'}.`

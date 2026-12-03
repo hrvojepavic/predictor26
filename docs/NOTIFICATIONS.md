@@ -147,3 +147,5 @@ other-device isolation, and a logged-out startup with an old recipient cache. An
 unexpected login screen on notification click can also involve a different browser
 or installed-app storage context; it alone does not establish how the original
 session was lost.
+
+- One-hour deadline reminders send with Web Push high urgency; nine-hour reminders and round-opened notifications retain normal urgency. Deadline-based TTL is unchanged. Urgency requests prompt delivery but cannot guarantee device receipt or override notification settings.

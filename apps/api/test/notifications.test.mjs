@@ -431,6 +431,19 @@ test('completed predictions still get the chosen reminder; expired deadlines do 
   assert.equal((await service.sendDuePredictionRemindersForCompetition(101)).sentCount,0);
 });
 
+test('only one-hour reminders request high urgency and both timings expire at the deadline', async () => {
+  const options = [];
+  webPush.sendNotification = async (_subscription, _payload, settings) => { options.push(settings); return {}; };
+  queries.upsertNotificationPreferences(101,101,all);
+  for (const hours of [9,1]) {
+    db.prepare('UPDATE matches SET kickoff_at=? WHERE id=101').run(new Date(Date.now()+(hours*60-2)*60000).toISOString());
+    assert.equal((await service.sendDuePredictionRemindersForCompetition(101)).sentCount,1);
+    const sent = options.at(-1);
+    assert.equal(sent.urgency,hours === 1 ? 'high' : 'normal');
+    assert.ok(sent.TTL > (hours*60-3)*60 && sent.TTL <= (hours*60-2)*60);
+  }
+});
+
 test('only the selected nine-hour reminder sends during its window', async () => {
   db.prepare('UPDATE matches SET kickoff_at=? WHERE id=101').run(new Date(Date.now()+538*60000).toISOString());
   queries.upsertNotificationPreferences(101,101,{ enabled:true,reminder9h:false, roundOpened: false,reminder1h:true });
@@ -583,4 +596,26 @@ test('service worker checks the local login session without depending on network
   await push(101);
   assert.equal(shown.length,2);
   assert.equal(fetches,0);
+});
+
+
+test('reminder display uses the absolute device-local deadline for both timings', () => {
+  const context = { self: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL('../../web/public/notification-sw.js', import.meta.url),'utf8'), context);
+  const deadlineAt = '2026-12-03T17:00:00Z';
+  const date = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short'}).format(new Date(deadlineAt));
+  const time = new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(deadlineAt));
+  for (const reminderHours of [1,9]) {
+    const payload = {body:'Old fallback',data:{deadlineAt,reminderHours,missingCount:2}};
+    const deadline = new Date(deadlineAt);
+    const anotherDay = new Date(deadline);
+    anotherDay.setDate(anotherDay.getDate() - 1);
+    assert.equal(context.reminderBody(payload,anotherDay),`Prediction round closes on ${date} at ${time}. Submit 2 missing predictions.`);
+    assert.equal(context.reminderBody(payload,deadline),`Prediction round closes today at ${time}. Submit 2 missing predictions.`);
+    payload.data.missingCount = 0;
+    assert.match(context.reminderBody(payload),/You can still update your predictions/);
+    payload.data.deadlineAt = 'invalid';
+    assert.equal(context.reminderBody(payload),'Old fallback');
+  }
+  assert.equal(context.reminderBody({body:'Round opened',data:{deadlineAt}}),'Round opened');
 });
