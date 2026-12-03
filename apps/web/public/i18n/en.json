@@ -618,5 +618,15 @@
   "content.value_label": "Value label (optional)",
   "content.default_value": "Default value (optional)",
   "content.loading": "Loading languages and content…",
-  "content.load_failed": "Languages and content could not be loaded. Please reload the page."
+  "content.load_failed": "Languages and content could not be loaded. Please reload the page.",
+  "push.today": "Prediction round closes today at {{time}}.",
+  "push.date": "Prediction round closes on {{date}} at {{time}}.",
+  "push.missing": "Submit missing predictions: {{count}}.",
+  "push.complete": "You can still update your predictions.",
+  "push.title_missing": "{{competition}}: {{round}} — predictions left: {{count}}",
+  "push.title_complete": "{{competition}}: {{round}} — predictions complete",
+  "push.opened_title": "{{round}}: predictions are open",
+  "push.opened_body": "A new prediction round is ready in {{competition}}. Make your predictions before it closes.",
+  "push.test_title": "{{competition}}: test reminder",
+  "push.test_body": "This is a manual test. Your reminder preferences have not changed."
 }

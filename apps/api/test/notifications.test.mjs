@@ -619,3 +619,29 @@ test('reminder display uses the absolute device-local deadline for both timings'
   }
   assert.equal(context.reminderBody({body:'Round opened',data:{deadlineAt}}),'Round opened');
 });
+
+
+test('notifications render cached English/Croatian wording without network requests', () => {
+  const context = { self: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL('../../web/public/notification-sw.js', import.meta.url),'utf8'), context);
+  const templates = JSON.parse(readFileSync(new URL('../../web/public/i18n/hr.json', import.meta.url),'utf8'));
+  const saved = {language:'hr',templates};
+  const now = new Date('2026-12-03T17:00:00Z');
+  const payload = {title:'Fallback',body:'Fallback body',data:{competitionName:'HNL',predictionRound:'Week 15',deadlineAt:now.toISOString(),reminderHours:1,missingCount:2}};
+  const result = context.localizeNotification(payload,saved,now);
+  assert.match(result.title,/HNL: Week 15/);
+  assert.match(result.body,/danas u/);
+  assert.match(result.body,/nedostaju: 2/);
+  const yesterday = new Date(now); yesterday.setDate(yesterday.getDate()-1);
+  assert.doesNotMatch(context.localizeNotification(payload,saved,yesterday).body,/danas/);
+  payload.data.reminderHours=9; payload.data.missingCount=0;
+  assert.match(context.localizeNotification(payload,saved,now).body,/izmijeniti svoje prognoze/);
+  const english = {language:'en',templates:JSON.parse(readFileSync(new URL('../../web/public/i18n/en.json', import.meta.url),'utf8'))};
+  assert.match(context.localizeNotification(payload,english,now).body,/today at/);
+  assert.equal(context.localizeNotification(payload,null,now).title,'Fallback');
+  assert.equal(context.localizeNotification(payload,{templates:{}},now).title,'Fallback');
+  payload.data.notificationType='roundOpened'; delete payload.data.reminderHours;
+  assert.match(context.localizeNotification(payload,saved,now).title,/prognoze su otvorene/);
+  payload.data.test=true;
+  assert.match(context.localizeNotification(payload,saved,now).title,/probna obavijest/);
+});

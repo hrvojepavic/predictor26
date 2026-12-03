@@ -75,7 +75,7 @@ export async function sendRoundOpeningNotifications(competitionId?: number): Pro
           icon: '/icons/predictor26-icon.svg', badge: '/icons/predictor26-icon.svg',
           tag: `prediction-round-opened:${attempt.competition_id}:${attempt.user_id}:${attempt.prediction_round}`,
           data: { url: `/competition/${attempt.slug}/predictions`, competitionId: attempt.competition_id, userId: attempt.user_id,
-            predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at, recipientSessionId: attempt.recipient_session_id }
+            notificationType: 'roundOpened', competitionName: attempt.name, predictionRound: attempt.prediction_round, deadlineAt: attempt.deadline_at, recipientSessionId: attempt.recipient_session_id }
         }), { TTL: ttl, timeout: 10000 });
         finishRoundOpening(attempt, 'accepted');
       } catch (error) {
@@ -494,6 +494,7 @@ export async function sendTestNotification(userId: number, competitionId: number
             competitionId,
             userId,
             recipientSessionId: subscription.recipient_session_id,
+            competitionName: findCompetitionForAdmin(competitionId)?.name ?? 'Competition',
             test: true
           }
         })
@@ -595,6 +596,8 @@ function buildReminderPayload(candidate: ReturnType<typeof findReminderCandidate
       url: `/competition/${candidate.competition_slug}/predictions`,
       competitionId: candidate.competition_id,
       userId: candidate.user_id,
+      competitionName: candidate.competition_name,
+      roundLabel,
       predictionRound: candidate.prediction_round,
       deadlineAt: candidate.deadline_at,
       reminderHours: candidate.reminder_hours,
