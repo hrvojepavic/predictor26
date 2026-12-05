@@ -34,7 +34,7 @@ describe('Translation loading and preferences', () => {
 
   it('persists notification templates on startup and successful language changes only', async () => {
     const put = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('caches', { open: async () => ({ put }) });
+    vi.stubGlobal('caches', { open: async () => ({ put, match: async () => undefined }) });
     try {
       const ready = service.initialize();
       http.expectOne(url(DEFAULT_LANGUAGE)).flush({ ...english, 'push.today': 'Today {{time}}', 'push.complete': 'Complete' });

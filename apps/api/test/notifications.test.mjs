@@ -645,3 +645,25 @@ test('notifications render cached English/Croatian wording without network reque
   payload.data.test=true;
   assert.match(context.localizeNotification(payload,saved,now).title,/probna obavijest/);
 });
+
+
+test('notification round names use admin translations, with exact overrides and language fallback', () => {
+  const context = { self: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL('../../web/public/notification-sw.js', import.meta.url),'utf8'), context);
+  const saved = {language:'hr',templates:JSON.parse(readFileSync(new URL('../../web/public/i18n/hr.json', import.meta.url),'utf8')), rounds:[
+    {sourceText:'Week {{number}}', translations:[{languageCode:'hr',value:'Tjedan {{number}}'},{languageCode:'en',value:'Week {{number}}'}]},
+    {sourceText:'Week 7',translations:[{languageCode:'hr',value:'Posebno kolo'}]}
+  ]};
+  assert.equal(context.notificationRound('Week 16',saved),'Tjedan 16');
+  assert.equal(context.notificationRound('Week 7',saved),'Posebno kolo');
+  assert.equal(context.notificationRound('Unknown',saved),'Unknown');
+  assert.equal(context.notificationRound('Week 16',{...saved,language:'de'}),'Week 16');
+  assert.equal(context.notificationRound('Week 16',{}),'Week 16');
+  const payload = {title:'Fallback',body:'Fallback',data:{competitionName:'HNL',predictionRound:'Week 16',roundLabel:'Different short label',deadlineAt:'2026-12-03T17:00:00Z',reminderHours:1,missingCount:2}};
+  for (const reminderHours of [1,9]) {
+    payload.data.reminderHours=reminderHours;
+    assert.match(context.localizeNotification(payload,saved).title,/Tjedan 16/);
+  }
+  payload.data.notificationType='roundOpened';
+  assert.match(context.localizeNotification(payload,saved).title,/Tjedan 16/);
+});
