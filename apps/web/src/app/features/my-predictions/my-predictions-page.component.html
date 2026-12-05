@@ -54,7 +54,7 @@
                         } @else {
                           <span [style.color]="predictionStateColor(match)">{{ 'ui.no_locked_odds' | translate }}</span>
                         }
-                        <span [style.color]="predictionStateColor(match)">{{ (match.predictionRound) }}</span>
+                        <span [style.color]="predictionStateColor(match)">{{ match.predictionRound | contentText }}</span>
                       </div>
 
                       <div class="result">

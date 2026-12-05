@@ -222,7 +222,7 @@
                 @for (candidate of notificationJob.dueUsers; track candidate.userId + ':' + candidate.predictionRound + ':' + candidate.reminderHours) {
                   <tr>
                     <td>{{ candidate.username }}</td>
-                    <td>{{ (candidate.predictionRound) }}</td>
+                    <td>{{ candidate.predictionRound | contentText }}</td>
                     <td>{{ candidate.deadlineAt | localizedDate: 'medium' : adminTimeZone }}</td>
                     <td>{{ candidate.submittedCount }}/{{ candidate.expectedCount }}</td>
                     <td>{{ 'ui.p0_h_before_lock' | translate: { p0: (candidate.reminderHours) } }}</td>
@@ -255,7 +255,7 @@
                   <tr>
                     <td>{{ delivery.deliveredAt | localizedDate: 'medium' : adminTimeZone }}</td>
                     <td>{{ delivery.username }}</td>
-                    <td>{{ (delivery.predictionRound) }}</td>
+                    <td>{{ delivery.predictionRound | contentText }}</td>
                     <td>{{ 'ui.p0_h_before_lock' | translate: { p0: (delivery.reminderHours) } }}</td>
                   </tr>
                 }
@@ -290,7 +290,7 @@
                   <tr>
                     <td>{{ attempt.attemptedAt | localizedDate: 'medium' : adminTimeZone }}</td>
                     <td>{{ attempt.username }}</td>
-                    <td>{{ (attempt.predictionRound) }}</td>
+                    <td>{{ attempt.predictionRound | contentText }}</td>
                     <td>{{ 'ui.p0_h_before_lock' | translate: { p0: (attempt.reminderHours) } }}</td>
                     <td>{{ (attempt.browser) }}</td>
                     <td>{{ (attempt.status) }}</td>
