@@ -310,6 +310,8 @@
   "ui.9h": "9h",
   "ui.round_opens": "Round opens",
   "ui.browsers": "Browsers",
+  "notifications.admin.active_browsers": "Browsers with an active login",
+  "notifications.admin.active_browsers_help": "Checkmarks show saved preferences. Browsers are listed only when enabled and linked to this user's login. A dash means no active browser; the user must open the updated app while logged in, or set up a browser again if its subscription expired. This is current status, not status at an earlier reminder time.",
   "ui.no_users_in_this_competition": "No users in this competition.",
   "ui.confirm_notification_settings": "Confirm notification settings",
   "ui.enable_reminders": "Enable reminders",

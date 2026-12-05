@@ -54,9 +54,10 @@
   @if (membersLoaded()) {
     <section class="members-panel" aria-labelledby="members-title">
       <h2 id="members-title">{{ 'ui.user_notification_preferences' | translate }}</h2>
+      <p>{{ 'notifications.admin.active_browsers_help' | translate }}</p>
       <div class="members-table-scroll" role="region" aria-labelledby="members-title" tabindex="0">
       <table>
-        <thead><tr><th scope="col">{{ 'ui.user' | translate }}</th><th scope="col">{{ 'ui.1h' | translate }}</th><th scope="col">{{ 'ui.9h' | translate }}</th><th scope="col">{{ 'ui.round_opens' | translate }}</th><th scope="col" class="browsers-cell">{{ 'ui.browsers' | translate }}</th></tr></thead>
+        <thead><tr><th scope="col">{{ 'ui.user' | translate }}</th><th scope="col">{{ 'ui.1h' | translate }}</th><th scope="col">{{ 'ui.9h' | translate }}</th><th scope="col">{{ 'ui.round_opens' | translate }}</th><th scope="col" class="browsers-cell">{{ 'notifications.admin.active_browsers' | translate }}</th></tr></thead>
         <tbody>
           @for (member of members(); track member.userId) {
             <tr>

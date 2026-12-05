@@ -303,18 +303,25 @@ test('admin notification overview includes all members, defaults off, and isolat
   queries.upsertNotificationPreferences(101,102,{ ...all, reminder1h:false });
   saveSubscriptionRow(101,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'},101);
   t.after(() => db.prepare("DELETE FROM notification_subscriptions WHERE endpoint='https://push.example.test/overview'").run());
-  // A different last recipient must not erase this user's configured browser list.
+  // Saved associations survive account switches, but the admin active list excludes them.
   saveSubscriptionRow(102,{endpoint:'https://push.example.test/overview',subscriptionJson:'{}',userAgent:'Firefox/120'});
   db.prepare('UPDATE competitions SET notification_reminders_enabled=0 WHERE id=101').run();
   const overview = await service.getNotificationSettings(101);
   assert.equal(overview.remindersEnabled,false);
   assert.deepEqual(overview.members,[
     {userId:102,username:'other',reminder1h:false,reminder9h:false, roundOpened: false,browsers:[]},
-    {userId:101,username:'player',reminder1h:true,reminder9h:false, roundOpened: false,browsers:['Chrome/Chromium on Windows','Firefox']}
+    {userId:101,username:'player',reminder1h:true,reminder9h:false, roundOpened: false,browsers:['Chrome/Chromium on Windows']}
   ]);
   assert.deepEqual((await service.getNotificationSettings(102)).members,[
     {userId:101,username:'player',reminder1h:false,reminder9h:true, roundOpened: false,browsers:['Chrome/Chromium on Windows']}
   ]);
+  db.exec('UPDATE notification_subscriptions SET recipient_session_id=NULL WHERE user_id=101');
+  const inactive = (await service.getNotificationSettings(101)).members.find(member => member.userId === 101);
+  assert.equal(inactive.reminder1h,true);
+  assert.deepEqual(inactive.browsers,[]);
+  assert.equal(queries.listCompetitionNotificationBrowsers(101,101).length,2);
+  saveSubscriptionRow(101,{endpoint:'https://push.example.test/101',subscriptionJson:'{}',userAgent:'Chrome/120 Safari/537 Windows'});
+  assert.deepEqual((await service.getNotificationSettings(101)).members.find(member => member.userId === 101).browsers,['Chrome/Chromium on Windows']);
 });
 
 test('turning both reminders off clears only this competition browsers and re-enabling restores only the registering browser', (t) => {
@@ -630,14 +637,14 @@ test('notifications render cached English/Croatian wording without network reque
   const payload = {title:'Fallback',body:'Fallback body',data:{competitionName:'HNL',predictionRound:'Week 15',deadlineAt:now.toISOString(),reminderHours:1,missingCount:2}};
   const result = context.localizeNotification(payload,saved,now);
   assert.match(result.title,/HNL: Week 15/);
-  assert.match(result.body,/danas u/);
+  assert.ok(result.body.startsWith(templates['push.today'].split('{{time}}')[0]));
   assert.match(result.body,/nedostaju: 2/);
   const yesterday = new Date(now); yesterday.setDate(yesterday.getDate()-1);
-  assert.doesNotMatch(context.localizeNotification(payload,saved,yesterday).body,/danas/);
+  assert.ok(context.localizeNotification(payload,saved,yesterday).body.startsWith(templates['push.date'].split('{{date}}')[0]));
   payload.data.reminderHours=9; payload.data.missingCount=0;
   assert.match(context.localizeNotification(payload,saved,now).body,/izmijeniti svoje prognoze/);
   const english = {language:'en',templates:JSON.parse(readFileSync(new URL('../../web/public/i18n/en.json', import.meta.url),'utf8'))};
-  assert.match(context.localizeNotification(payload,english,now).body,/today at/);
+  assert.ok(context.localizeNotification(payload,english,now).body.startsWith(english.templates['push.today'].split('{{time}}')[0]));
   assert.equal(context.localizeNotification(payload,null,now).title,'Fallback');
   assert.equal(context.localizeNotification(payload,{templates:{}},now).title,'Fallback');
   payload.data.notificationType='roundOpened'; delete payload.data.reminderHours;

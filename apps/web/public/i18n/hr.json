@@ -310,6 +310,8 @@
   "ui.9h": "9 h",
   "ui.round_opens": "Otvaranje kola",
   "ui.browsers": "Preglednici",
+  "notifications.admin.active_browsers": "Preglednici s aktivnom prijavom",
+  "notifications.admin.active_browsers_help": "Kvačice prikazuju spremljene postavke. Prikazani su samo omogućeni preglednici povezani s prijavom ovog korisnika. Crtica znači da nema aktivnog preglednika; korisnik mora otvoriti ažuriranu aplikaciju dok je prijavljen ili ponovno postaviti preglednik ako je pretplata istekla. Ovo je trenutačno stanje, a ne stanje u vrijeme ranijeg podsjetnika.",
   "ui.no_users_in_this_competition": "U ovom natjecanju nema korisnika.",
   "ui.confirm_notification_settings": "Potvrdi postavke obavijesti",
   "ui.enable_reminders": "Omogući podsjetnike",
