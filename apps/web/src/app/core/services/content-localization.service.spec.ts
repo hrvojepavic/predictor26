@@ -41,6 +41,19 @@ describe('Database content localization', () => {
     await pending;
   }
 
+  it('caches admin round translations for notifications and refreshes them after edits', async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('caches', { open: async () => ({ put, match: async () => undefined }) });
+    try {
+      await initialize();
+      const saved = await put.mock.calls.at(-1)![1].clone().json();
+      expect(saved.rounds).toEqual(catalog.entries.filter(entry => entry.kind === 'round'));
+      const updated = { ...catalog, entries: catalog.entries.filter(entry => entry.id === '2') };
+      await content.apply(updated);
+      expect((await put.mock.calls.at(-1)![1].clone().json()).rounds).toEqual(updated.entries);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('switches already loaded DB values without requesting content again', async () => {
     await initialize();
     expect(content.text('Week 12')).toBe('Week 12');

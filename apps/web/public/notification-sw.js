@@ -54,7 +54,7 @@ function localizeNotification(payload, saved, now = new Date()) {
   const fallback = { title: payload.title, body: reminderBody(payload, now) };
   if (!saved?.templates) return fallback;
   const data = payload.data || {};
-  const params = { competition: data.competitionName, round: data.roundLabel || data.predictionRound, count: data.missingCount };
+  const params = { competition: data.competitionName, round: notificationRound(data.predictionRound || data.roundLabel, saved), count: data.missingCount };
   const text = (key, values = params) => {
     const template = saved.templates[`push.${key}`];
     if (typeof template !== 'string') throw new Error('Missing notification translation');
@@ -79,6 +79,28 @@ function localizeNotification(payload, saved, now = new Date()) {
       body: `${text(today ? 'today' : 'date', { date, time })} ${text(data.missingCount > 0 ? 'missing' : 'complete')}`
     };
   } catch { return fallback; }
+}
+
+function notificationRound(source, saved) {
+  if (!source || !Array.isArray(saved.rounds)) return source;
+  const value = entry => entry.translations?.find(item => item.languageCode === saved.language)?.value
+    || entry.translations?.find(item => item.languageCode === 'en')?.value || source;
+  const exact = saved.rounds.find(entry => entry.sourceText === source);
+  if (exact) return value(exact);
+  for (const entry of saved.rounds) {
+    const names = [];
+    const pattern = entry.sourceText.split(/(\{\{\w+}})/).map(part => {
+      const match = /^\{\{(\w+)}}$/.exec(part);
+      if (match) { names.push(match[1]); return match[1] === 'number' ? '(\\d+)' : '(.+)'; }
+      return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }).join('');
+    if (!names.length) continue;
+    const match = new RegExp(`^${pattern}$`).exec(source);
+    if (!match) continue;
+    const params = Object.fromEntries(names.map((name, index) => [name, match[index + 1]]));
+    return value(entry).replace(/\{\{(\w+)}}/g, (placeholder, name) => params[name] ?? placeholder);
+  }
+  return source;
 }
 
 function reminderBody(payload, now = new Date()) {

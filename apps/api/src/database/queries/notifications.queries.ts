@@ -469,6 +469,7 @@ export function listCompetitionNotificationMembers(competitionId: number): Array
     const registrations = db.prepare(`SELECT b.user_id AS userId, s.user_agent AS userAgent, s.browser_brand AS browserBrand
       FROM competition_notification_browsers b
       JOIN notification_subscriptions s ON s.id = b.subscription_id AND s.is_enabled = 1
+        AND s.user_id = b.user_id AND s.recipient_session_id IS NOT NULL
       JOIN competition_notification_preferences p ON p.competition_id = b.competition_id AND p.user_id = b.user_id
       WHERE b.competition_id = ? AND p.enabled = 1 AND (p.reminder_1h = 1 OR p.reminder_9h = 1 OR p.round_opened = 1)
       ORDER BY b.created_at, s.id`).all(competitionId) as Array<{userId: number; userAgent: string | null; browserBrand: string | null}>;

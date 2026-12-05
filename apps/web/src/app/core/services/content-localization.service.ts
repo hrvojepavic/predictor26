@@ -29,7 +29,7 @@ export class ContentLocalizationService {
 
   async apply(content: ContentLocalizationResponse): Promise<void> {
     this.state.set(content);
-    await this.translations.configureLanguages(content.languages);
+    await this.translations.configureLanguages(content.languages, content.entries);
   }
 
   localize(values: readonly LocalizedString[], fallback = ''): string {
